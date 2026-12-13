@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Yugur!</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<script src="https://sad.adsgram.ai/js/sad.min.js"></script>
+<style>
+html,body{margin:0;height:100%;background:#0b1026;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+#wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center}
+canvas{display:block}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="c"></canvas></div>
+<script>
+const tg = window.Telegram && window.Telegram.WebApp;
+if (tg) {
+  try {
+    tg.ready(); tg.expand();
+    if (tg.setHeaderColor) tg.setHeaderColor("#0b1026");
+    if (tg.disableVerticalSwipes) tg.disableVerticalSwipes();
+  } catch (e) {}
+}
+const hap = (t) => { try { tg && tg.HapticFeedback && tg.HapticFeedback.impactOccurred(t || "light"); } catch (e) {} };
+const hapN = (t) => { try { tg && tg.HapticFeedback && tg.HapticFeedback.notificationOccurred(t); } catch (e) {} };
+const userName = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.first_name) || "";
+const myId = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || "";
+const startParam = (tg && tg.initDataUnsafe && tg.initDataUnsafe.start_param) || "";
+
+/* SOZLAMALAR: o'zingizning ma'lumotlaringizni kiriting */
+const BOT_LINK = "https://t.me/YOUR_BOT_USERNAME/YOUR_APP_NAME";
+const AD_BLOCK_ID = ""; /* AdsGram'dan olingan rewarded blok ID. Bo'sh bo'lsa sinov rejimi */
+
+let invited = false, giftUsed = false;
+try {
+  giftUsed = localStorage.getItem("runner_gift") === "1";
+  if (startParam.indexOf("ref_") === 0) { invited = true; localStorage.setItem("runner_invited", "1"); }
+  else invited = localStorage.getItem("runner_invited") === "1";
+} catch (e) {}
+
+const cv = document.getElementById("c"), ctx = cv.getContext("2d");
+const W = 420, H = 700, GY = 530;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const k = Math.min(innerWidth / W, innerHeight / H);
+  cv.style.width = W * k + "px"; cv.style.height = H * k + "px";
+  cv.width = Math.round(W * k * dpr); cv.height = Math.round(H * k * dpr);
+  ctx.setTransform(cv.width / W, 0, 0, cv.height / H, 0, 0);
+}
+addEventListener("resize", resize); resize();
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const mixRGB = (a, b, t) => "rgb(" + Math.round(lerp(a[0], b[0], t)) + "," + Math.round(lerp(a[1], b[1], t)) + "," + Math.round(lerp(a[2], b[2], t)) + ")";
+const fract = (v) => v - Math.floor(v);
+const hash = (n) => fract(Math.sin(n * 12.9898) * 43758.5453);
+function rr(x, y, w, h, r) {
+  ctx.beginPath(); ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+function txt(s, x, y, size, col, align, weight) {
+  ctx.font = (weight || "bold") + " " + size + "px system-ui,-apple-system,Segoe UI,Roboto,sans-serif";
+  ctx.textAlign = align || "center"; ctx.fillStyle = col; ctx.fillText(s, x, y);
+}
+
+const PAL = [
+  [hex("#3d9bff"), hex("#c6ecff")],
+  [hex("#40307a"), hex("#ff9a62")],
+  [hex("#060a22"), hex("#1c2a5e")],
+  [hex("#5a4a9c"), hex("#ffc08e")]
+];
+function skyColors(phase) {
+  const p = phase * 4, i = Math.floor(p) % 4, j = (i + 1) % 4, f = p - Math.floor(p), s = f * f * (3 - 2 * f);
+  return [mixRGB(PAL[i][0], PAL[j][0], s), mixRGB(PAL[i][1], PAL[j][1], s)];
+}
+
+let best = 0;
+try { best = +localStorage.getItem("runner_best") || 0; } catch (e) {}
+
+let state = "menu", t = 0, world = 0, speed = 340, dist = 0, coins = 0;
+let obs = [], cns = [], parts = [], clouds = [];
+let shake = 0, flash = 0, acc = 0, gap = 600, dustT = 0, overT = 0, newBest = false, score = 0;
+let inv = 0, reviveUsed = false, adBusy = false, btns = [];
+const P = { x: 95, y: GY, vy: 0, ground: true, jumps: 0, run: 0, squash: 0, rot: 0 };
+for (let i = 0; i < 6; i++) clouds.push({ x: rnd(0, W), y: rnd(60, 230), s: rnd(.7, 1.4), v: rnd(8, 20) });
+const stars = [];
+for (let i = 0; i < 70; i++) stars.push({ x: rnd(0, W), y: rnd(0, 330), r: rnd(.6, 1.6), p: rnd(0, 6.28) });
+
+function reset() {
+  P.y = GY; P.vy = 0; P.ground = true; P.jumps = 0; P.rot = 0; P.squash = 0;
+  obs = []; cns = []; parts = [];
+  dist = 0; coins = 0; speed = 340; acc = 0; gap = 600; shake = 0; flash = 0; newBest = false; score = 0;
+  inv = 0; reviveUsed = false; adBusy = false;
+}
+function puff(x, y, n, col) {
+  for (let i = 0; i < n; i++) {
+    const l = rnd(.3, .6);
+    parts.push({ x: x + rnd(-8, 8), y: y, vx: rnd(-90, 30) - speed * .1, vy: rnd(-90, -10), l: l, m: l, r: rnd(2, 5), c: col || [225, 205, 170], g: 200 });
+  }
+}
+function burst(x, y, n, col, pw) {
+  for (let i = 0; i < n; i++) {
+    const l = rnd(.4, .9);
+    parts.push({ x: x, y: y, vx: rnd(-pw, pw), vy: rnd(-pw, pw * .3), l: l, m: l, r: rnd(2, 5), c: col, g: 600 });
+  }
+}
+function addCoins(x0, n, step, peak) {
+  for (let i = 0; i < n; i++) {
+    const k = n > 1 ? i / (n - 1) : 0;
+    cns.push({ x: x0 + i * step, y: GY - 30 - Math.sin(k * Math.PI) * peak });
+  }
+}
+function spawn() {
+  const r = Math.random(), x = W + 60;
+  if (r < .12) { addCoins(x, 7, 34, 0); gap = 260; return; }
+  let o;
+  if (r < .38) { const st = Math.random() < .3 ? 2 : 1; o = { type: "crate", x: x, w: 42, h: 42 * st, st: st, y: GY - 42 * st }; }
+  else if (r < .62) { o = { type: "spike", x: x, w: 56, h: 30, y: GY - 30 }; }
+  else if (r < .8) { o = { type: "bird", x: x, w: 42, h: 28, y: GY - rnd(66, 78) }; }
+  else { o = { type: "saw", x: x, w: 44, h: 44, y: GY - 44, rot: 0 }; }
+  obs.push(o);
+  if (Math.random() < .7) addCoins(x + o.w / 2 - 70, 5, 35, (o.type === "crate" && o.st === 2) ? 125 : 100);
+  gap = speed * .8 + 160 + rnd(0, 200);
+}
+function hit(o) {
+  let bx = o.x, by = o.y, bw = o.w, bh = o.h;
+  if (o.type === "spike") { bx += 8; by += 10; bw -= 16; bh -= 10; }
+  else if (o.type === "bird") { bx += 7; by += 6; bw -= 14; bh -= 12; }
+  else if (o.type === "saw") { bx += 8; by += 8; bw -= 16; bh -= 16; }
+  else { bx += 3; by += 3; bw -= 6; bh -= 3; }
+  const px = P.x - 10, py = P.y - 50, pw = 20, ph = 46;
+  return px < bx + bw && px + pw > bx && py < by + bh && py + ph > by;
+}
+function jump() {
+  if (state !== "play") return;
+  if (P.ground) {
+    P.vy = -840; P.ground = false; P.jumps = 1; P.squash = -.25; hap("light"); puff(P.x, GY, 8);
+  } else if (P.jumps < 2) {
+    P.vy = -740; P.jumps = 2; P.squash = -.2; hap("light"); burst(P.x, P.y - 10, 8, [255, 255, 255], 90);
+  }
+}
+function die() {
+  state = "over"; overT = 0; shake = 14; flash = 1;
+  P.vy = -520; P.ground = false;
+  burst(P.x, P.y - 30, 26, [255, 120, 70], 320);
+  hapN("error");
+  newBest = score > best;
+  if (newBest) { best = score; try { localStorage.setItem("runner_best", String(best)); } catch (e) {} }
+}
+function refLink() { return BOT_LINK + (myId ? "?startapp=ref_" + myId : ""); }
+function openShare(text) {
+  const url = "https://t.me/share/url?url=" + encodeURIComponent(refLink()) + "&text=" + encodeURIComponent(text);
+  try { if (tg && tg.openTelegramLink) { tg.openTelegramLink(url); return; } } catch (e) {}
+  window.open(url, "_blank");
+}
+function shareScore() { openShare("Yugur! o'yinida " + score + " ball to'pladim! Meni yeta olasanmi?"); }
+function inviteFriend() { openShare("Yugur! o'yiniga qo'shil, birga bellashamiz! Sovg'a: bepul qayta tirilish."); }
+
+function showRewardedAd(onDone, onFail) {
+  try {
+    if (AD_BLOCK_ID && window.Adsgram) {
+      const ctl = window.Adsgram.init({ blockId: AD_BLOCK_ID });
+      ctl.show().then(() => onDone()).catch(() => onFail());
+      return;
+    }
+  } catch (e) { onFail(); return; }
+  setTimeout(onDone, 1500); /* sinov rejimi: haqiqiy reklama yo'q */
+}
+function doRevive() {
+  reviveUsed = true;
+  P.rot = 0; P.vy = 0; P.y = GY; P.ground = true; P.jumps = 0;
+  obs = obs.filter((o) => o.x > P.x + 300);
+  parts = []; inv = 2; shake = 0; flash = 0; acc = 0; gap = 500;
+  state = "play"; hapN("success");
+}
+function tryRevive() {
+  if (state !== "over" || reviveUsed || adBusy) return;
+  if (invited && !giftUsed) {
+    giftUsed = true;
+    try { localStorage.setItem("runner_gift", "1"); } catch (e) {}
+    doRevive(); return;
+  }
+  adBusy = true;
+  showRewardedAd(() => { adBusy = false; doRevive(); }, () => { adBusy = false; });
+}
+function doAction(id) {
+  if (id === "again") { reset(); state = "play"; }
+  else if (id === "share") shareScore();
+  else if (id === "invite") inviteFriend();
+  else if (id === "revive") tryRevive();
+}
+function btn(id, label, x, y, w, h, col, tc) {
+  ctx.fillStyle = col; rr(x, y, w, h, 12); ctx.fill();
+  txt(label, x + w / 2, y + h / 2 + 6, 16, tc || "#fff");
+  btns.push({ id: id, x: x, y: y, w: w, h: h });
+}
+
+function press() {
+  if (state === "menu") { reset(); state = "play"; }
+  else if (state === "play") jump();
+  else if (state === "over" && overT > .5) { reset(); state = "play"; }
+}
+document.addEventListener("pointerdown", (e) => {
+  e.preventDefault();
+  const r = cv.getBoundingClientRect();
+  const px = (e.clientX - r.left) / r.width * W, py = (e.clientY - r.top) / r.height * H;
+  for (const b of btns) {
+    if (px >= b.x && px <= b.x + b.w && py >= b.y && py <= b.y + b.h) { doAction(b.id); return; }
+  }
+  if (state !== "over") press();
+}, { passive: false });
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space" || e.code === "ArrowUp" || e.code === "KeyW") { e.preventDefault(); press(); }
+});
+
+function update(dt) {
+  t += dt;
+  const sp = state === "play" ? speed : state === "menu" ? 150 : 0;
+  world += sp * dt;
+  clouds.forEach((c) => { c.x -= (c.v + sp * .05) * dt; if (c.x < -90) { c.x = W + 90; c.y = rnd(60, 230); } });
+
+  if (state === "play" || state === "over") {
+    P.vy += 2300 * dt; P.y += P.vy * dt;
+    if (P.y >= GY) {
+      if (!P.ground && state === "play") { puff(P.x, GY, 10); P.squash = .3; hap("soft"); }
+      P.y = GY; P.vy = 0; P.ground = true; P.jumps = 0;
+      if (state === "over") P.rot = 1.5;
+    } else if (state === "over") { P.rot += dt * 9; }
+  }
+  P.squash += (0 - P.squash) * Math.min(1, dt * 12);
+
+  if (state === "play") {
+    speed = Math.min(720, speed + 7 * dt);
+    dist += speed * dt;
+    P.run += dt * (10 + speed * .012);
+    acc += speed * dt;
+    if (acc >= gap) { acc = 0; spawn(); }
+    obs.forEach((o) => {
+      o.x -= (speed + (o.type === "saw" ? 70 : 0) + (o.type === "bird" ? 60 : 0)) * dt;
+      if (o.type === "saw") o.rot -= dt * 9;
+    });
+    cns.forEach((c) => { c.x -= speed * dt; });
+    cns.forEach((c) => {
+      if (!c.got && Math.abs(c.x - P.x) < 24 && Math.abs(c.y - (P.y - 30)) < 36) {
+        c.got = true; coins++; hap("light"); burst(c.x, c.y, 7, [255, 210, 60], 140);
+      }
+    });
+    obs = obs.filter((o) => o.x > -100);
+    cns = cns.filter((c) => c.x > -30 && !c.got);
+    dustT -= dt;
+    if (P.ground && dustT <= 0) { puff(P.x - 8, GY, 2); dustT = .07; }
+    score = Math.floor(dist / 30) + coins * 10;
+    if (inv > 0) inv -= dt;
+    else for (let i = 0; i < obs.length; i++) { if (hit(obs[i])) { die(); break; } }
+  } else if (state === "menu") {
+    P.run += dt * 9;
+  } else if (state === "over") {
+    overT += dt;
+  }
+
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    p.l -= dt; p.vy += p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.l <= 0) parts.splice(i, 1);
+  }
+  shake = Math.max(0, shake - dt * 40);
+  flash = Math.max(0, flash - dt * 3);
+}
+</script>
+<script src="game.js"></script>
+</body>
+  </html>
+  
